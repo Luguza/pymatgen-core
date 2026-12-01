@@ -24,12 +24,16 @@ UNIT_CELL_FILE = "vampire.ucf"
 OUTPUT_FILE = "output"
 
 # VAMPIRE writes one output column per quantity, except one column per material
-# for the material magnetisation; from_file relies on this order.
+# for the material magnetisation and SUSCEPTIBILITY_COLUMNS for the susceptibility;
+# from_file relies on this order.
 REQUESTED_OUTPUTS = (
     "temperature",
     "mean-magnetisation-length",
     "material-mean-magnetisation-length",
+    "mean-susceptibility",
 )
+# The x, y and z components of the susceptibility, then that of the magnetisation length.
+SUSCEPTIBILITY_COLUMNS = 4
 
 JOULE_PER_MEV = scipy.constants.e * 1e-3
 # Material constants the Curie-temperature run needs but the Heisenberg model does not fix.
@@ -222,25 +226,43 @@ class VampireOutput(MSONable):
         magnetisation (list[float]): Mean normalised magnetisation length at each temperature.
         material_magnetisation (list[list[float]]): material_magnetisation[m][t] is the mean
             normalised magnetisation length of material m + 1 at temperature t.
+        susceptibility_components (list[list[float]]): susceptibility_components[a][t] is the
+            mean susceptibility along axis a (x, y, z) at temperature t, in VAMPIRE's units.
+        susceptibility (list[float]): Mean susceptibility of the magnetisation length at each
+            temperature, in VAMPIRE's units.
     """
 
     temperature: list[float]
     magnetisation: list[float]
     material_magnetisation: list[list[float]]
+    susceptibility_components: list[list[float]]
+    susceptibility: list[float]
 
     @classmethod
     def from_file(cls, path: PathLike = OUTPUT_FILE) -> VampireOutput:
-        """Return the scan read from the VAMPIRE output file at `path`."""
+        """Return the scan read from the VAMPIRE output file at `path`.
+
+        The columns between the magnetisation and the last SUSCEPTIBILITY_COLUMNS are the
+        materials.
+
+        Raises:
+            ValueError: If the file has no material column.
+        """
         rows = np.loadtxt(path, comments="#", ndmin=2)
-        min_columns = 3  # temperature, magnetisation and at least one material
+        min_columns = 3 + SUSCEPTIBILITY_COLUMNS  # temperature, magnetisation and at least one material
         if rows.shape[1] < min_columns:
             raise ValueError(
-                f"{path} has {rows.shape[1]} columns; expected temperature, magnetisation and one per material."
+                f"{path} has {rows.shape[1]} columns; expected temperature, magnetisation, one per "
+                f"material and {SUSCEPTIBILITY_COLUMNS} for the susceptibility."
             )
+        material_columns = rows[:, 2:-SUSCEPTIBILITY_COLUMNS]
+        susceptibility_columns = rows[:, -SUSCEPTIBILITY_COLUMNS:]
         return cls(
             temperature=rows[:, 0].tolist(),
             magnetisation=rows[:, 1].tolist(),
-            material_magnetisation=rows[:, 2:].T.tolist(),
+            material_magnetisation=material_columns.T.tolist(),
+            susceptibility_components=susceptibility_columns[:, :3].T.tolist(),
+            susceptibility=susceptibility_columns[:, 3].tolist(),
         )
 
     @property

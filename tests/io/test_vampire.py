@@ -44,6 +44,18 @@ def igraph(structure: Structure) -> StructureGraph:
     return graph
 
 
+def scan(temperature: list[float], sublattice_order: list[float]) -> VampireOutput:
+    """Return a one-material scan with `sublattice_order` at `temperature` and zero susceptibility."""
+    zeros = [0.0] * len(temperature)
+    return VampireOutput(
+        temperature=temperature,
+        magnetisation=sublattice_order,
+        material_magnetisation=[sublattice_order],
+        susceptibility_components=[zeros, zeros, zeros],
+        susceptibility=zeros,
+    )
+
+
 def input_file(
     structure: Structure, igraph: StructureGraph, file_name: str, settings: MonteCarloSettings | None = None
 ) -> str:
@@ -156,22 +168,20 @@ class TestVampireOutput:
     def test_reads_the_mno_scan(self):
         output = VampireOutput.from_file(MNO_OUTPUT)
 
-        assert len(output.temperature) == 60
+        assert len(output.temperature) == 100
         assert output.temperature[0] == 5
-        assert output.temperature[-1] == 300
+        assert output.temperature[-1] == 995
         assert len(output.material_magnetisation) == 2  # the two antiparallel Mn sublattices
-        assert output.material_magnetisation[0][0] == approx(0.980268)
+        assert output.material_magnetisation[0][0] == approx(0.996027)
+        assert len(output.susceptibility_components) == 3
+        assert len(output.susceptibility) == 100
 
     def test_critical_temperature_of_mno_is_the_sublattice_order_drop(self):
-        # The sublattice magnetisation falls fastest from 0.41 at 85 K to 0.18 at 90 K.
-        assert VampireOutput.from_file(MNO_OUTPUT).critical_temperature == 87.5
+        # The sublattice magnetisation falls fastest from 0.33 at 415 K to 0.25 at 425 K.
+        assert VampireOutput.from_file(MNO_OUTPUT).critical_temperature == 420
 
     def test_critical_temperature_is_the_midpoint_of_the_steepest_drop(self):
-        output = VampireOutput(
-            temperature=[0, 10, 20, 30],
-            magnetisation=[1.0, 0.9, 0.1, 0.0],
-            material_magnetisation=[[1.0, 0.9, 0.1, 0.0]],
-        )
+        output = scan([0, 10, 20, 30], [1.0, 0.9, 0.1, 0.0])
 
         assert output.critical_temperature == 15
 
@@ -186,18 +196,24 @@ class TestVampireOutput:
         ids=["still_ordered", "already_disordered", "drop_at_end", "drop_at_start"],
     )
     def test_critical_temperature_rejects_a_scan_that_misses_the_transition(self, sublattice_order: list[float]):
-        output = VampireOutput(
-            temperature=[0, 10, 20, 30, 40],
-            magnetisation=sublattice_order,
-            material_magnetisation=[sublattice_order],
-        )
+        output = scan([0, 10, 20, 30, 40], sublattice_order)
 
         with pytest.raises(ValueError, match="does not bracket"):
             _ = output.critical_temperature
 
+    def test_splits_the_material_and_susceptibility_columns(self, tmp_path: Path):
+        # temperature, magnetisation, two materials, then chi_x, chi_y, chi_z and chi of the length
+        output_file = tmp_path / "output"
+        output_file.write_text("# header\n5 0.9 0.8 0.7 1 2 3 4\n10 0.6 0.5 0.4 5 6 7 8\n")
+        output = VampireOutput.from_file(output_file)
+
+        assert output.material_magnetisation == [[0.8, 0.5], [0.7, 0.4]]
+        assert output.susceptibility_components == [[1, 5], [2, 6], [3, 7]]
+        assert output.susceptibility == [4, 8]
+
     def test_rejects_an_output_without_material_columns(self, tmp_path: Path):
         output_file = tmp_path / "output"
-        output_file.write_text("# header\n5 0.9\n10 0.8\n")
+        output_file.write_text("# header\n5 0.9 1 2 3 4\n10 0.8 5 6 7 8\n")
 
         with pytest.raises(ValueError, match="columns"):
             VampireOutput.from_file(output_file)
