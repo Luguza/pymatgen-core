@@ -144,7 +144,9 @@ def _unit_cell_file_str(structure: Structure, igraph: StructureGraph, materials:
     lattice = structure.lattice
     # VAMPIRE reads the lengths from the size line and expects unit vectors for the shape.
     lattice_directions: list[list[float]] = (lattice.matrix / np.array(lattice.abc)[:, np.newaxis]).tolist()
-    frac_coords_of_sites: list[list[float]] = structure.frac_coords.tolist()
+    # VAMPIRE rejects atoms outside the unit cell, so each site moves in by a lattice translation.
+    translations = np.floor(structure.frac_coords).astype(int)
+    frac_coords_in_cell: list[list[float]] = (structure.frac_coords - translations).tolist()
     lines = [
         "# Unit cell size:",
         " ".join(f"{length:.10f}" for length in lattice.abc),
@@ -153,14 +155,18 @@ def _unit_cell_file_str(structure: Structure, igraph: StructureGraph, materials:
         "# Atoms num_materials; id cx cy cz mat cat hcat",
         f"{len(structure)} {max(materials)}",
     ]
-    for site_index, (frac_coords, material) in enumerate(zip(frac_coords_of_sites, materials, strict=True)):
+    for site_index, (frac_coords, material) in enumerate(zip(frac_coords_in_cell, materials, strict=True)):
         x, y, z = frac_coords
         lines.append(f"{site_index} {x:.10f} {y:.10f} {z:.10f} {material - 1} 0 0")
 
     interactions: list[str] = []
     for site_index in range(len(structure)):
         for neighbor in igraph.get_connected_sites(site_index):
-            dx, dy, dz = neighbor.jimage
+            # Shifting the image by both sites' translations keeps the bond vector unchanged.
+            image: list[int] = (
+                np.array(neighbor.jimage) + translations[neighbor.index] - translations[site_index]
+            ).tolist()
+            dx, dy, dz = image
             exchange = neighbor.weight * JOULE_PER_MEV
             interactions.append(f"{site_index} {neighbor.index} {dx} {dy} {dz} {exchange!r}")
     lines += ["# Interactions", f"{len(interactions)} isotropic"]

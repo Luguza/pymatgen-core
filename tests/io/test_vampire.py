@@ -124,6 +124,19 @@ class TestVampireInput:
         assert "material[1]:initial-spin-direction=0,0,1" in material_file
         assert "material[2]:initial-spin-direction=0,0,-1" in material_file
 
+    def test_site_outside_the_cell_is_folded_in_with_its_bonds(self, structure: Structure, igraph: StructureGraph):
+        # The same bond with site 1 one cell further along x: folding must give the same file.
+        shifted_structure = structure.copy()
+        shifted_structure.translate_sites([1], [1, 0, 0], frac_coords=True, to_unit_cell=False)
+        shifted_igraph = StructureGraph.from_empty_graph(
+            shifted_structure, edge_weight_name="exchange_constant", edge_weight_units="meV"
+        )
+        shifted_igraph.add_edge(0, 1, to_jimage=(-1, 0, 0), weight=EXCHANGE)
+
+        assert input_file(shifted_structure, shifted_igraph, UNIT_CELL_FILE) == input_file(
+            structure, igraph, UNIT_CELL_FILE
+        )
+
     def test_misaligned_inputs_are_rejected(self, structure: Structure, igraph: StructureGraph):
         structure_with_extra_site = structure.copy()
         structure_with_extra_site.append("Al", [0.5, 0, 0], properties={"magmom": 0.0})
