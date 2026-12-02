@@ -31,19 +31,16 @@ REQUESTED_OUTPUTS = (
     "mean-magnetisation-length",
     "material-mean-magnetisation-length",
     "mean-susceptibility",
+    "mean-specific-heat",
 )
 # The x, y and z components of the susceptibility, then that of the magnetisation length.
 SUSCEPTIBILITY_COLUMNS = 4
+SPECIFIC_HEAT_COLUMNS = 1
 
 JOULE_PER_MEV = scipy.constants.e * 1e-3
 # Material constants the Curie-temperature run needs but the Heisenberg model does not fix.
 DAMPING_CONSTANT = 1.0
 UNIAXIAL_ANISOTROPY_CONSTANT = 1.0e-24  # J per atom
-
-# Mean sublattice magnetisation above which the scan counts as ordered, and below which
-# as disordered; a finite box of N spins per material bottoms out near 1/sqrt(N), not 0.
-ORDERED_SUBLATTICE_ORDER = 0.5
-DISORDERED_SUBLATTICE_ORDER = 0.2
 
 
 @dataclass(frozen=True)
@@ -230,6 +227,8 @@ class VampireOutput(MSONable):
             mean susceptibility along axis a (x, y, z) at temperature t, in VAMPIRE's units.
         susceptibility (list[float]): Mean susceptibility of the magnetisation length at each
             temperature, in VAMPIRE's units.
+        specific_heat (list[float]): Mean specific heat at each temperature, in VAMPIRE's
+            units.
     """
 
     temperature: list[float]
@@ -237,61 +236,55 @@ class VampireOutput(MSONable):
     material_magnetisation: list[list[float]]
     susceptibility_components: list[list[float]]
     susceptibility: list[float]
+    specific_heat: list[float]
 
     @classmethod
     def from_file(cls, path: PathLike = OUTPUT_FILE) -> VampireOutput:
         """Return the scan read from the VAMPIRE output file at `path`.
 
-        The columns between the magnetisation and the last SUSCEPTIBILITY_COLUMNS are the
-        materials.
+        The columns between the magnetisation and the last SUSCEPTIBILITY_COLUMNS plus
+        SPECIFIC_HEAT_COLUMNS are the materials.
 
         Raises:
             ValueError: If the file has no material column.
         """
         rows = np.loadtxt(path, comments="#", ndmin=2)
-        min_columns = 3 + SUSCEPTIBILITY_COLUMNS  # temperature, magnetisation and at least one material
+        trailing_columns = SUSCEPTIBILITY_COLUMNS + SPECIFIC_HEAT_COLUMNS
+        min_columns = 3 + trailing_columns  # temperature, magnetisation and at least one material
         if rows.shape[1] < min_columns:
             raise ValueError(
                 f"{path} has {rows.shape[1]} columns; expected temperature, magnetisation, one per "
-                f"material and {SUSCEPTIBILITY_COLUMNS} for the susceptibility."
+                f"material, {SUSCEPTIBILITY_COLUMNS} for the susceptibility and "
+                f"{SPECIFIC_HEAT_COLUMNS} for the specific heat."
             )
-        material_columns = rows[:, 2:-SUSCEPTIBILITY_COLUMNS]
-        susceptibility_columns = rows[:, -SUSCEPTIBILITY_COLUMNS:]
+        material_columns = rows[:, 2:-trailing_columns]
+        susceptibility_columns = rows[:, -trailing_columns:-SPECIFIC_HEAT_COLUMNS]
         return cls(
             temperature=rows[:, 0].tolist(),
             magnetisation=rows[:, 1].tolist(),
             material_magnetisation=material_columns.T.tolist(),
             susceptibility_components=susceptibility_columns[:, :3].T.tolist(),
             susceptibility=susceptibility_columns[:, 3].tolist(),
+            specific_heat=rows[:, -1].tolist(),
         )
 
     @property
     def critical_temperature(self) -> float:
-        """Return the temperature where the mean material magnetisation drops fastest, in K.
+        """Return the temperature of the specific-heat peak, in K.
 
-        The material magnetisations measure the order of the ground state's sublattices,
-        so this works for ferro- and antiferromagnets alike. It assumes one transition,
-        shared by all sublattices. It is not smoothed: its resolution is the temperature
-        step of the scan.
+        The peak marks the order-disorder transition for ferro- and antiferromagnets
+        alike, also for type-II antiferromagnets, whose sublattice magnetisations drop
+        before the transition. It assumes one transition. Its resolution is the
+        temperature step of the scan.
 
         Raises:
-            ValueError: If the scan does not bracket the transition: the sublattices are not
-                ordered at its first temperature, not disordered at its last, or drop
-                fastest in its first or last interval.
+            ValueError: If the peak lies at the first or last temperature of the scan.
         """
-        temperature = np.array(self.temperature)
-        sublattice_order = np.mean(self.material_magnetisation, axis=0)
-        drop_per_kelvin = -np.diff(sublattice_order) / np.diff(temperature)
-        steepest = int(np.argmax(drop_per_kelvin))
-
-        ordered_at_start = sublattice_order[0] > ORDERED_SUBLATTICE_ORDER
-        disordered_at_end = sublattice_order[-1] < DISORDERED_SUBLATTICE_ORDER
-        steepest_drop_inside_scan = 0 < steepest < len(drop_per_kelvin) - 1
-        if not (ordered_at_start and disordered_at_end and steepest_drop_inside_scan):
+        peak = int(np.argmax(self.specific_heat))
+        if peak in (0, len(self.specific_heat) - 1):
             raise ValueError(
-                f"The scan from {temperature[0]} K to {temperature[-1]} K does not bracket the "
-                f"order-disorder transition: the sublattice order is {sublattice_order[0]:.2f} at the start "
-                f"and {sublattice_order[-1]:.2f} at the end, and drops fastest between "
-                f"{temperature[steepest]} K and {temperature[steepest + 1]} K. Widen the temperature range."
+                f"The specific heat peaks at {self.temperature[peak]} K, an edge of the scan from "
+                f"{self.temperature[0]} K to {self.temperature[-1]} K, so the transition may lie "
+                "outside it. Widen the temperature range."
             )
-        return float((temperature[steepest] + temperature[steepest + 1]) / 2)
+        return float(self.temperature[peak])
