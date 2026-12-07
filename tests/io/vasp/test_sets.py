@@ -898,6 +898,23 @@ class TestMPStaticSet(MatSciTest):
             [48, 72, 80],
         )
 
+    def test_tetrahedron_with_generating_vectors(self):
+        structure = self.get_structure("Si")
+        generating_vectors = Kpoints(
+            num_kpts=0,
+            style=Kpoints.supported_modes.Reciprocal,
+            kpts=[(1 / 7, 0, 0), (0, 1 / 3, 0), (0, 0, 1 / 5)],
+        )
+        vis = self.set(structure, user_kpoints_settings=generating_vectors, user_incar_settings={"ISMEAR": -5})
+        assert vis.incar["ISMEAR"] == -5  # the vectors span 7 * 3 * 5 = 105 k-points
+
+        gamma_only = Kpoints(
+            num_kpts=0, style=Kpoints.supported_modes.Reciprocal, kpts=[(1, 0, 0), (0, 1, 0), (0, 0, 1)]
+        )
+        vis = self.set(structure, user_kpoints_settings=gamma_only, user_incar_settings={"ISMEAR": -5})
+        with pytest.warns(BadInputSetWarning, match="Too few KPOINTS for tetrahedron method"):
+            assert vis.incar["ISMEAR"] == 0
+
 
 class TestMatPESStaticSet(MatSciTest):
     def setup_method(self):
