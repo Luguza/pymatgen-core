@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
 import numpy as np
@@ -43,9 +42,10 @@ DAMPING_CONSTANT = 1.0
 UNIAXIAL_ANISOTROPY_CONSTANT = 1.0e-24  # J per atom
 
 
-@dataclass(frozen=True)
 class MonteCarloSettings(MSONable):
     """Settings of a VAMPIRE Curie-temperature Monte Carlo run.
+
+    A plain class, not a dataclass, so pydantic dumps it with monty's class tags.
 
     Args:
         system_size (float): Edge length of the cubic simulation box, in nm.
@@ -56,12 +56,24 @@ class MonteCarloSettings(MSONable):
         temperature_step (float): Temperature increment of the scan, in K.
     """
 
-    system_size: float = 5.0
-    equilibration_steps: int = 15000
-    averaging_steps: int = 30000
-    min_temperature: float = 5
-    max_temperature: float = 1000
-    temperature_step: float = 5
+    def __init__(
+        self,
+        system_size: float = 5.0,
+        equilibration_steps: int = 15000,
+        averaging_steps: int = 30000,
+        min_temperature: float = 5,
+        max_temperature: float = 1000,
+        temperature_step: float = 5,
+    ) -> None:
+        self.system_size = system_size
+        self.equilibration_steps = equilibration_steps
+        self.averaging_steps = averaging_steps
+        self.min_temperature = min_temperature
+        self.max_temperature = max_temperature
+        self.temperature_step = temperature_step
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, MonteCarloSettings) and self.as_dict() == other.as_dict()
 
 
 def _check_alignment(structure: Structure, sublattice_ids: list[int], igraph: StructureGraph) -> None:
@@ -212,11 +224,11 @@ class VampireInput(InputSet):
         )
 
 
-@dataclass
 class VampireOutput(MSONable):
     """The temperature scan of a VAMPIRE Curie-temperature run.
 
-    Reads only the column layout that VampireInput requests (REQUESTED_OUTPUTS).
+    Reads only the column layout that VampireInput requests (REQUESTED_OUTPUTS). A plain
+    class, not a dataclass, so pydantic dumps it with monty's class tags.
 
     Args:
         temperature (list[float]): Temperature of each step of the scan, in K.
@@ -231,12 +243,21 @@ class VampireOutput(MSONable):
             units.
     """
 
-    temperature: list[float]
-    magnetisation: list[float]
-    material_magnetisation: list[list[float]]
-    susceptibility_components: list[list[float]]
-    susceptibility: list[float]
-    specific_heat: list[float]
+    def __init__(
+        self,
+        temperature: list[float],
+        magnetisation: list[float],
+        material_magnetisation: list[list[float]],
+        susceptibility_components: list[list[float]],
+        susceptibility: list[float],
+        specific_heat: list[float],
+    ) -> None:
+        self.temperature = temperature
+        self.magnetisation = magnetisation
+        self.material_magnetisation = material_magnetisation
+        self.susceptibility_components = susceptibility_components
+        self.susceptibility = susceptibility
+        self.specific_heat = specific_heat
 
     @classmethod
     def from_file(cls, path: PathLike = OUTPUT_FILE) -> VampireOutput:
